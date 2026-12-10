@@ -34,6 +34,7 @@ func (f *fakeSinkConfig) AddIPAddress(addr netip.Prefix) error {
 }
 
 func TestSinkSetupClosesOnFirstFailedRoute(t *testing.T) {
+	t.Parallel()
 	f := &fakeSinkConfig{}
 	options := SinkOptions{Inet4Address: netip.MustParsePrefix("192.0.0.8/32"), Metric: 5000}
 	first := netip.MustParsePrefix("192.0.2.0/25")
@@ -48,14 +49,16 @@ func TestSinkSetupClosesOnFirstFailedRoute(t *testing.T) {
 		f.calls = append(f.calls, "close")
 		return nil
 	})
-	want := []string{"metric 2 5000", "clear DNS 2", "metric 23 5000", "clear DNS 23",
-		"disable DNS registration", "address 192.0.0.8/32", "add 192.0.2.0/25", "close"}
+	want := []string{
+		"metric 2 5000", "clear DNS 2", "metric 23 5000", "clear DNS 23",
+		"disable DNS registration", "address 192.0.0.8/32", "add 192.0.2.0/25", "close",
+	}
 	if !errors.Is(err, failed) || !reflect.DeepEqual(f.calls, want) {
 		t.Fatalf("setup = %v, %v, want %v, %v", f.calls, err, want, failed)
 	}
 }
 
-func TestOpenSinkRefusesHeldName(t *testing.T) {
+func TestOpenSinkRefusesHeldName(t *testing.T) { //nolint:paralleltest // replaces the package-level createAdapter
 	previous := createAdapter
 	t.Cleanup(func() { createAdapter = previous })
 	createAdapter = func(name, tunnelType string, guid *windows.GUID) (adapterHandle, error) {
@@ -70,6 +73,7 @@ func TestOpenSinkRefusesHeldName(t *testing.T) {
 }
 
 func TestSinkAddsBeforeRemovingStaleRoutes(t *testing.T) {
+	t.Parallel()
 	stale := netip.MustParsePrefix("192.0.2.0/24")
 	kept := netip.MustParsePrefix("198.51.100.0/24")
 	added := netip.MustParsePrefix("203.0.113.0/24")
@@ -106,6 +110,7 @@ func (f *fakeSinkPackets) ReleaseReceivePacket(packet []byte) {
 }
 
 func TestSinkDrainsAndReleasesEveryPacket(t *testing.T) {
+	t.Parallel()
 	f := &fakeSinkPackets{left: 3}
 	sink := &Sink{quit: make(chan struct{})}
 	if err := sink.drainAvailable(f); !errors.Is(err, windows.ERROR_NO_MORE_ITEMS) {
