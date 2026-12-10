@@ -184,7 +184,7 @@ jobs:
           dir="$RUNNER_TEMP/wintun-sink"
           mkdir -p "$dir"
           curl -fsSL https://www.wintun.net/builds/wintun-0.14.1.zip -o "$dir/wintun.zip"
-          unzip -j "$dir/wintun.zip" wintun/bin/amd64/wintun.dll -d "$dir"
+          7z e "$dir/wintun.zip" wintun/bin/amd64/wintun.dll -o"$dir" -y > /dev/null
           go test -vet=off -c -tags "with_gvisor sinkintegration" -o "$dir/sink.test.exe" .
           "$dir/sink.test.exe" -test.run '^TestWintunSinkWithDocumentationRoutes$' -test.v
 
