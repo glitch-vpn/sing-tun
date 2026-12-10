@@ -177,6 +177,17 @@ jobs:
             -skip '^TestMipsWindowsReadFailureExitsReadLoop$' \
             "${pkgs[@]}"
 
+      - name: Test Wintun sink
+        if: matrix.goos == 'windows'
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/wintun-sink"
+          mkdir -p "$dir"
+          curl -fsSL https://www.wintun.net/builds/wintun-0.14.1.zip -o "$dir/wintun.zip"
+          unzip -j "$dir/wintun.zip" wintun/bin/amd64/wintun.dll -d "$dir"
+          go test -vet=off -c -tags "with_gvisor sinkintegration" -o "$dir/sink.test.exe" .
+          "$dir/sink.test.exe" -test.run '^TestWintunSinkWithDocumentationRoutes$' -test.v
+
   lint:
     name: lint (${{ matrix.goos }}/${{ matrix.goarch }})
     runs-on: ubuntu-latest
@@ -211,10 +222,10 @@ jobs:
 
       # Same lint as the Makefile's root package, for the operating systems
       # libglitchcore builds. It reports only what the fork added after
-      # upstream's v0.4.29: code written upstream stays as upstream wrote it,
+      # upstream's v0.4.30: code written upstream stays as upstream wrote it,
       # and the fork's own code is held to every linter.
       - name: Lint
         uses: golangci/golangci-lint-action@v9
         with:
           version: v2.15.0
-          args: --new-from-rev=v0.4.29 .
+          args: --new-from-rev=v0.4.30 .
