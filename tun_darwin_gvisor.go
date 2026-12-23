@@ -3,6 +3,8 @@
 package tun
 
 import (
+	"os"
+
 	"github.com/metacubex/gvisor/pkg/tcpip/header"
 	"github.com/metacubex/gvisor/pkg/tcpip/link/qdisc/fifo"
 	"github.com/metacubex/gvisor/pkg/tcpip/stack"
@@ -42,6 +44,11 @@ func (t *NativeTun) WritePacket(pkt *stack.PacketBuffer) (int, error) {
 	}
 	t.writeAccess.Lock()
 	defer t.writeAccess.Unlock()
+	t.writes.mu.RLock()
+	defer t.writes.mu.RUnlock()
+	if t.writes.closed {
+		return 0, os.ErrClosed
+	}
 	errno := rawfile.NonBlockingWriteIovec(t.tunFd, iovecs)
 	if errno == 0 {
 		return dataLen, nil
@@ -51,6 +58,11 @@ func (t *NativeTun) WritePacket(pkt *stack.PacketBuffer) (int, error) {
 }
 
 func (t *NativeTun) NewEndpoint() (stack.LinkEndpoint, stack.NICOptions, error) {
+	t.writes.mu.RLock()
+	defer t.writes.mu.RUnlock()
+	if t.writes.closed {
+		return nil, stack.NICOptions{}, os.ErrClosed
+	}
 	ep, err := fdbased.New(&fdbased.Options{
 		ProcessorsPerChannel: t.options.EXP_ProcessorsPerChannel,
 		FDs:                  []int{t.tunFd},
@@ -58,13 +70,12 @@ func (t *NativeTun) NewEndpoint() (stack.LinkEndpoint, stack.NICOptions, error) 
 		RXChecksumOffload:    true,
 		RecvMsgX:             t.options.EXP_RecvMsgX,
 		SendMsgX:             t.options.EXP_SendMsgX,
-		// The endpoint writes to t.tunFd concurrently with NativeTun's own writers.
-		WriteAccess: &t.writeAccess,
 	})
 	if err != nil {
 		return nil, stack.NICOptions{}, err
 	}
-	return ep, stack.NICOptions{
-		QDisc: fifo.New(ep, 1, 1000),
+	guarded := &fdEndpoint{LinkEndpoint: ep, gate: &t.writes, serial: &t.writeAccess}
+	return guarded, stack.NICOptions{
+		QDisc: fifo.New(guarded, 1, 1000),
 	}, nil
 }

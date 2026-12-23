@@ -53,6 +53,9 @@ func inboundDispatcherEventFDs(endpoint stack.LinkEndpoint) ([]int, error) {
 		}
 		endpoint = filter.LinkEndpoint
 	}
+	if ep, ok := endpoint.(*fdEndpoint); ok {
+		endpoint = ep.LinkEndpoint
+	}
 	value := reflect.ValueOf(endpoint)
 	if value.Kind() != reflect.Pointer || value.IsNil() || value.Elem().Kind() != reflect.Struct {
 		return nil, fmt.Errorf("endpoint is %T, not a pointer to a struct", endpoint)

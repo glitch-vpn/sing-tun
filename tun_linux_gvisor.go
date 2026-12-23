@@ -4,6 +4,7 @@ package tun
 
 import (
 	"fmt"
+	"os"
 
 	"github.com/metacubex/gvisor/pkg/rawfile"
 	"github.com/metacubex/gvisor/pkg/tcpip/link/fdbased"
@@ -77,6 +78,11 @@ func (t *NativeTun) WritePacket(pkt *stack.PacketBuffer) (int, error) {
 		iovec.SetLen(len(packetSlice))
 		iovecs = append(iovecs, iovec)
 	}
+	t.writes.mu.RLock()
+	defer t.writes.mu.RUnlock()
+	if t.writes.closed {
+		return 0, os.ErrClosed
+	}
 	errno := rawfile.NonBlockingWriteIovec(t.tunFd, iovecs)
 	if errno == 0 {
 		return dataLen, nil
@@ -86,6 +92,11 @@ func (t *NativeTun) WritePacket(pkt *stack.PacketBuffer) (int, error) {
 }
 
 func (t *NativeTun) NewEndpoint() (stack.LinkEndpoint, stack.NICOptions, error) {
+	t.writes.mu.RLock()
+	defer t.writes.mu.RUnlock()
+	if t.writes.closed {
+		return nil, stack.NICOptions{}, os.ErrClosed
+	}
 	if t.vnetHdr {
 		ep, err := fdbased.New(&fdbased.Options{
 			ProcessorsPerChannel: t.options.EXP_ProcessorsPerChannel,
@@ -99,7 +110,7 @@ func (t *NativeTun) NewEndpoint() (stack.LinkEndpoint, stack.NICOptions, error) 
 		if err != nil {
 			return nil, stack.NICOptions{}, err
 		}
-		return ep, stack.NICOptions{}, nil
+		return &fdEndpoint{LinkEndpoint: ep, gate: &t.writes}, stack.NICOptions{}, nil
 	}
 	ep, err := fdbased.New(&fdbased.Options{
 		ProcessorsPerChannel: t.options.EXP_ProcessorsPerChannel,
@@ -111,5 +122,5 @@ func (t *NativeTun) NewEndpoint() (stack.LinkEndpoint, stack.NICOptions, error) 
 	if err != nil {
 		return nil, stack.NICOptions{}, err
 	}
-	return ep, stack.NICOptions{}, nil
+	return &fdEndpoint{LinkEndpoint: ep, gate: &t.writes}, stack.NICOptions{}, nil
 }

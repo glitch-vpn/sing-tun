@@ -30,6 +30,7 @@ var _ LinuxTUN = (*NativeTun)(nil)
 
 type NativeTun struct {
 	tunFd             int
+	writes            fdWriteGate
 	tunFile           *os.File
 	interfaceCallback *list.Element[DefaultInterfaceUpdateCallback]
 	options           Options
@@ -64,9 +65,13 @@ func New(options Options) (Tun, error) {
 		}
 		err = nativeTun.configure(tunLink)
 		if err != nil {
-			return nil, E.Errors(err, unix.Close(tunFd))
+			return nil, E.Errors(err, nativeTun.tunFile.Close())
 		}
 	} else {
+		// Mixed writes directly without fdbased.New setting O_NONBLOCK.
+		if err := unix.SetNonblock(options.FileDescriptor, true); err != nil {
+			return nil, E.Errors(err, unix.Close(options.FileDescriptor))
+		}
 		nativeTun = &NativeTun{
 			tunFd:   options.FileDescriptor,
 			tunFile: os.NewFile(uintptr(options.FileDescriptor), "tun"),
@@ -223,8 +228,10 @@ func (t *NativeTun) BatchRead(buffers [][]byte, offset int, readN []int) (n int,
 func (t *NativeTun) BatchWrite(buffers [][]byte, offset int) (int, error) {
 	t.writeAccess.Lock()
 	defer func() {
-		t.tcpGROTable.reset()
-		t.udpGROTable.reset()
+		if t.vnetHdr {
+			t.tcpGROTable.reset()
+			t.udpGROTable.reset()
+		}
 		t.writeAccess.Unlock()
 	}()
 	var (
@@ -443,6 +450,7 @@ func (t *NativeTun) enableGSO() error {
 }
 
 func (t *NativeTun) Close() error {
+	t.writes.close()
 	if t.interfaceCallback != nil {
 		t.options.InterfaceMonitor.UnregisterCallback(t.interfaceCallback)
 	}

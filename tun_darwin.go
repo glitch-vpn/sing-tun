@@ -39,6 +39,8 @@ type NativeTun struct {
 	msgHdrsOutput   []rawfile.MsgHdrX
 	buffers         []*buf.Buffer
 	stopFd          stopfd.StopFD
+	readAccess      sync.Mutex
+	closeOnce       sync.Once
 	options         Options
 	inet4Address    [4]byte
 	inet6Address    [16]byte
@@ -50,6 +52,7 @@ type NativeTun struct {
 	// concurrent writer holding SB_LOCK makes the kernel free the whole batch yet
 	// still report it as fully sent. Held unconditionally to keep one write path.
 	writeAccess sync.Mutex
+	writes      fdWriteGate
 }
 
 type iovecBuffer struct {
@@ -184,9 +187,18 @@ func init() {
 }
 
 func (t *NativeTun) Close() error {
+	var err error
+	t.closeOnce.Do(func() { err = t.close() })
+	return err
+}
+
+func (t *NativeTun) close() error {
+	t.writes.close()
 	defer flushDNSCache(t.options.Logger)
 	dnsErr := common.Close(t.dnsRegistration)
 	t.stopFd.Stop()
+	t.readAccess.Lock()
+	defer t.readAccess.Unlock()
 	err := t.tunFile.Close()
 	t.stopFd.Close()
 	return E.Errors(dnsErr, err)
@@ -405,6 +417,11 @@ func (t *NativeTun) BatchSize() int {
 }
 
 func (t *NativeTun) BatchRead() ([]*buf.Buffer, error) {
+	t.readAccess.Lock()
+	defer t.readAccess.Unlock()
+	if t.stopFd.ReadFD < 0 {
+		return nil, os.ErrClosed
+	}
 	for i := 0; i < t.batchSize; i++ {
 		iovecs := t.iovecs[i].nextIovecs()
 		// Cannot clear only the length field. Older versions of the darwin kernel will check whether other data is empty.
@@ -446,6 +463,11 @@ func (t *NativeTun) BatchWrite(buffers []*buf.Buffer) error {
 	// Covers the shared iovecsOutput/msgHdrsOutput scratch as well as the syscall.
 	t.writeAccess.Lock()
 	defer t.writeAccess.Unlock()
+	t.writes.mu.RLock()
+	defer t.writes.mu.RUnlock()
+	if t.writes.closed {
+		return os.ErrClosed
+	}
 	if !t.writeMsgX {
 		for i, buffer := range buffers {
 			t.iovecsOutput[i].nextIovecsOutput(buffer)
